@@ -15,7 +15,8 @@ Private UTF-8 input sent through stdin, with its byte limit checked before proce
 
 .PARAMETER CancellationToken
 An optional caller cancellation token. Cancellation terminates the child and its attached process tree.
-Detached descendants and descendants that outlive their parent require external process containment.
+On Windows it also stops descendants in the job the child joins after it starts. Elsewhere, detached
+descendants and descendants that outlive their parent require external process containment.
 
 .OUTPUTS
 System.String

@@ -270,4 +270,91 @@ Start-Sleep -Seconds 60
             }
         }
     }
+
+    It 'terminates a descendant whose parent already exited on pipeline stop' -Skip:(-not $IsWindows) {
+        $marker = Join-Path $TestDrive 'orphan.json'
+        $escapedExecutable = $ExactExecutable.Replace("'", "''")
+        $escapedMarker = $marker.Replace("'", "''")
+        $sleepCode = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep -Seconds 60'))
+        # The middle process starts the leaf and exits, so the leaf no longer descends from the command.
+        $middleCode = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(@"
+`$leaf = Start-Process -FilePath '$escapedExecutable' -ArgumentList @(
+    '-NoProfile', '-NonInteractive', '-EncodedCommand', '$sleepCode'
+) -PassThru
+[Console]::Write(`$leaf.Id)
+"@))
+        $code = @"
+`$start = [Diagnostics.ProcessStartInfo]::new('$escapedExecutable')
+foreach (`$argument in @('-NoProfile', '-NonInteractive', '-EncodedCommand', '$middleCode')) {
+    `$start.ArgumentList.Add(`$argument)
+}
+`$start.RedirectStandardOutput = `$true
+`$middle = [Diagnostics.Process]::Start(`$start)
+`$leaf = `$middle.StandardOutput.ReadToEnd()
+`$middle.WaitForExit()
+@{ Parent = `$PID; Leaf = [Int32]`$leaf } | ConvertTo-Json | Set-Content -LiteralPath '$escapedMarker'
+Start-Sleep -Seconds 60
+"@
+        $parameters = New-ExactFixture -Code $code
+        $shell = [PowerShell]::Create()
+        $identities = $null
+        try {
+            $script = {
+                param($SourceRoot, $Parameters)
+                . (Join-Path $SourceRoot 'Private/Invoke-ProcessExchange.ps1')
+                . (Join-Path $SourceRoot 'Public/Invoke-NativeCommand.ps1')
+                Invoke-NativeCommand @Parameters
+            }
+            $source = (Get-Item -LiteralPath "$PSScriptRoot/../../src").FullName
+            $null = $shell.AddScript($script).AddArgument($source).AddArgument($parameters)
+            $running = $shell.BeginInvoke()
+            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            while (-not (Test-Path -LiteralPath $marker) -and [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 25
+            }
+            Test-Path -LiteralPath $marker | Should -BeTrue
+            $identities = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+            Get-Process -Id $identities.Leaf -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+            $shell.Stop()
+            $running.IsCompleted | Should -BeTrue
+            foreach ($identity in @($identities.Parent, $identities.Leaf)) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(3)
+                do {
+                    $process = Get-Process -Id $identity -ErrorAction SilentlyContinue
+                    if (-not $process -or $process.HasExited) { break }
+                    Start-Sleep -Milliseconds 25
+                } while ([DateTime]::UtcNow -lt $deadline)
+                ($null -eq $process -or $process.HasExited) | Should -BeTrue
+            }
+        }
+        finally {
+            $shell.Dispose()
+            if ($identities) {
+                foreach ($identity in @($identities.Parent, $identities.Leaf)) {
+                    Stop-Process -Id $identity -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    It 'leaves descendants running when the command completes' -Skip:(-not $IsWindows) {
+        $escapedExecutable = $ExactExecutable.Replace("'", "''")
+        $sleepCode = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep -Seconds 60'))
+        $code = @"
+`$leaf = Start-Process -FilePath '$escapedExecutable' -ArgumentList @(
+    '-NoProfile', '-NonInteractive', '-EncodedCommand', '$sleepCode'
+) -PassThru
+[Console]::Write(`$leaf.Id)
+"@
+        $parameters = New-ExactFixture -Code $code
+        $leaf = $null
+        try {
+            $leaf = [Int32]((Invoke-NativeCommand @parameters) -join '')
+            Start-Sleep -Milliseconds 500
+            Get-Process -Id $leaf -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+        }
+        finally {
+            if ($leaf) { Stop-Process -Id $leaf -Force -ErrorAction SilentlyContinue }
+        }
+    }
 }

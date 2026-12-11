@@ -50,7 +50,9 @@ Maximum UTF-8 input size in exact mode, checked before starting the child. Defau
 
 .PARAMETER CancellationToken
 Optional cancellation for exact mode. Cancellation and pipeline stop terminate the child and attached
-process tree. Detached or reparented descendants require external process containment.
+process tree. On Windows they also stop descendants whose parent already exited, through a job the
+child joins after it starts. A command that completes leaves its descendants running. On other
+platforms, detached or reparented descendants require external process containment.
 
 .EXAMPLE
 Invoke-NativeCommand -FilePath 'docker' -ArgumentList @('push', $image) -FailureMessage 'Push failed.'
