@@ -23,6 +23,7 @@ using System;
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -97,6 +98,82 @@ namespace JBUtils.ProcessProtocol
             catch { }
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BasicLimitInformation
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ExtendedLimitInformation
+        {
+            public BasicLimitInformation BasicLimitInformation;
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        private static class NativeJob
+        {
+            // The breakaway limit is accepted only through the extended structure.
+            internal const int ExtendedLimitInformationClass = 9;
+            internal const uint LimitBreakawayOk = 0x800;
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            internal static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool SetInformationJobObject(IntPtr job, int informationClass,
+                ref ExtendedLimitInformation information, int length);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool CloseHandle(IntPtr handle);
+        }
+
+        // A Windows job keeps descendants whose parent has exited, which a process tree walk cannot find.
+        // Processes the child starts before it joins are not contained, so a failed join falls back to
+        // the tree walk alone. Breakaway stays allowed so a descendant that requests it still starts.
+        private static IntPtr Contain(Process process)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return IntPtr.Zero;
+            IntPtr job = IntPtr.Zero;
+            try
+            {
+                job = NativeJob.CreateJobObject(IntPtr.Zero, null);
+                if (job == IntPtr.Zero) return IntPtr.Zero;
+                ExtendedLimitInformation limits = new ExtendedLimitInformation();
+                limits.BasicLimitInformation.LimitFlags = NativeJob.LimitBreakawayOk;
+                if (NativeJob.SetInformationJobObject(job, NativeJob.ExtendedLimitInformationClass, ref limits,
+                        Marshal.SizeOf(typeof(ExtendedLimitInformation))) &&
+                    NativeJob.AssignProcessToJobObject(job, process.Handle))
+                    return job;
+            }
+            catch { }
+            if (job != IntPtr.Zero) NativeJob.CloseHandle(job);
+            return IntPtr.Zero;
+        }
+
         private static void Observe(Task task)
         {
             if (task == null) return;
@@ -110,8 +187,11 @@ namespace JBUtils.ProcessProtocol
             internal readonly CancellationTokenSource Stop = new CancellationTokenSource();
             internal readonly Stopwatch Timer = new Stopwatch();
             internal Task Write;
+            // Set once the process has exited and its streams drained; descendants then outlive disposal.
+            internal bool Completed;
             private byte[] input;
             private readonly bool tree;
+            private IntPtr job;
             private bool started;
             private bool disposed;
 
@@ -140,6 +220,7 @@ namespace JBUtils.ProcessProtocol
                     try { started = Process.Start(); }
                     catch { throw new ExchangeFailure("StartFailed"); }
                     if (!started) throw new ExchangeFailure("StartFailed");
+                    if (tree) job = Contain(Process);
                 }
                 catch { Dispose(); throw; }
             }
@@ -151,6 +232,12 @@ namespace JBUtils.ProcessProtocol
                 if (disposed) return;
                 disposed = true;
                 Stop.Cancel();
+                if (job != IntPtr.Zero)
+                {
+                    if (!Completed) NativeJob.TerminateJobObject(job, 1);
+                    NativeJob.CloseHandle(job);
+                    job = IntPtr.Zero;
+                }
                 if (started) Kill(Process, tree);
                 Process.Dispose();
                 Observe(Write);
@@ -220,6 +307,7 @@ namespace JBUtils.ProcessProtocol
             public int Complete()
             {
                 if (!IsCompleted) throw new ExchangeFailure("ExchangeIncomplete");
+                session.Completed = true;
                 return session.Process.ExitCode;
             }
 
@@ -273,6 +361,7 @@ namespace JBUtils.ProcessProtocol
                         if (session.Timer.ElapsedMilliseconds >= timeout) throw new ExchangeFailure("TimedOut");
                         Thread.Sleep(10);
                     }
+                    session.Completed = true;
                     CheckFailure(stdout, "ReadFailed");
                     CheckFailure(stderr, "ReadFailed");
                     CheckFailure(session.Write, "WriteFailed");

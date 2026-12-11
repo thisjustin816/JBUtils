@@ -1,6 +1,6 @@
 @{
     RootModule           = 'JBUtils.psm1'
-    ModuleVersion        = '1.12.0'
+    ModuleVersion        = '1.12.1'
     GUID                 = 'de33eef4-1434-4420-a7f4-40fb4a6e7ee6'
     Author               = ''
     CompanyName          = ''
@@ -18,7 +18,7 @@
     RequiredModules      = @()
     PrivateData          = @{
         PSData = @{
-            ReleaseNotes = 'Add exact-environment streaming commands with private startup input and cancellation.'
+            ReleaseNotes = 'Stop orphaned Windows descendants when a native command is cancelled.'
             LicenseUri   = 'https://opensource.org/licenses/MIT'
             ProjectUri   = ''
             Prerelease   = ''

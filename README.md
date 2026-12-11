@@ -97,8 +97,10 @@ runtime deadline or cumulative output limit; a bounded queue applies backpressur
 provide an interactive console or a private protocol response. Redact sensitive application logging
 before displaying or storing it, accounting for values split across chunks. The input and environment
 are never included in reported failures.
-Cancellation and pipeline stop terminate the process and its attached descendants; detached or
-reparented processes require external containment. `Environment` and `ExactEnvironment` cannot be combined.
+Cancellation and pipeline stop terminate the process and its attached descendants. On Windows the child
+joins a job after it starts, so they also stop descendants whose parent already exited; a command that
+completes leaves its descendants running. Elsewhere, detached or reparented processes require external
+containment. `Environment` and `ExactEnvironment` cannot be combined.
 
 Without either environment parameter, the inherited-console invocation remains in use.
 
@@ -112,9 +114,9 @@ interpret or sanitize protocol records.
 The exchange limits stdin to 8 MiB, stdout to 16 KiB, stderr to 64 KiB and communication to 30 seconds
 by default. Parameters can set smaller limits. Unexpected stderr, invalid UTF-8, overflow, cancellation,
 failed startup and nonzero exit produce fixed failure categories without native data. Timeout and
-cancellation terminate the child and its attached process tree. Detached descendants or descendants that
-outlive their parent are outside this cleanup guarantee. Use a non-detaching executable; this helper
-does not provide process containment. Input travels through stdin, never temporary files or shell arguments.
+cancellation terminate the child and its attached process tree, and on Windows the descendants in the job
+the child joins after it starts. Elsewhere, detached descendants or descendants that outlive their parent
+are outside this cleanup guarantee. Use a non-detaching executable. Input travels through stdin, never temporary files or shell arguments.
 Existing credential-store helpers preserve their inherited environment and accepted output behavior.
 
 ## Development
