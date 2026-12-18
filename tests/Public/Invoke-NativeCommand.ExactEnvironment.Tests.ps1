@@ -90,6 +90,62 @@ Start-Sleep -Seconds 2
         $receivedAt[0] | Should -BeLessThan ($timer.ElapsedMilliseconds - 1000)
     }
 
+    It 'emits a long line written in flushed pieces as one string with Lines' {
+        $code = @'
+foreach ($character in 'a', 'b', 'c') {
+    [Console]::Out.Write(($character * 1024))
+    [Console]::Out.Flush()
+}
+[Console]::Out.WriteLine()
+'@
+        $parameters = New-ExactFixture -Code $code
+        $result = @(Invoke-NativeCommand @parameters -Lines)
+        $result.Count | Should -Be 1
+        $result[0] | Should -BeOfType [String]
+        $result[0] | Should -BeExactly (('a' * 1024) + ('b' * 1024) + ('c' * 1024))
+    }
+
+    It 'emits whole stdout and stderr lines including empty lines with Lines' {
+        $code = @'
+[Console]::Out.Write("out-one`r`n`r`nout-two`r`n")
+[Console]::Error.Write("err-one`nerr-two`n")
+'@
+        $parameters = New-ExactFixture -Code $code
+        $result = @(Invoke-NativeCommand @parameters -Lines)
+        $result.Count | Should -Be 5
+        (($result | Sort-Object) -join '|') | Should -BeExactly '|err-one|err-two|out-one|out-two'
+    }
+
+    It 'emits the final line without a newline with Lines' {
+        $parameters = New-ExactFixture -Code '[Console]::Out.Write("first`nlast")'
+        $result = @(Invoke-NativeCommand @parameters -Lines)
+        $result.Count | Should -Be 2
+        $result[0] | Should -BeExactly 'first'
+        $result[1] | Should -BeExactly 'last'
+    }
+
+    It 'requires ExactEnvironment at parameter binding when Lines is supplied' {
+        $shell = [PowerShell]::Create()
+        try {
+            $source = Join-Path $PSScriptRoot '../../src/Public/Invoke-NativeCommand.ps1'
+            $null = $shell.AddScript({
+                param($Source)
+                . $Source
+                Invoke-NativeCommand -FilePath 'unused-exact-fixture' -Lines
+            }).AddArgument($source)
+            $null = $shell.Invoke()
+            $shell.Streams.Error[0].FullyQualifiedErrorId | Should -Be 'MissingMandatoryParameter,Invoke-NativeCommand'
+        }
+        finally { $shell.Dispose() }
+    }
+
+    It 'keeps the default output chunked with line terminators' {
+        $parameters = New-ExactFixture -Code '[Console]::Out.Write(((''x'' * 4096) + "`r`n"))'
+        $result = @(Invoke-NativeCommand @parameters)
+        $result.Count | Should -BeGreaterThan 1
+        ($result -join '') | Should -BeExactly (('x' * 4096) + "`r`n")
+    }
+
     It 'keeps literal arguments and the working directory separate from invocation code' {
         $script = Join-Path $TestDrive 'literal arguments.ps1'
         Set-Content -LiteralPath $script -Value '[Console]::Write((@($args[0], (Get-Location).Path) | ConvertTo-Json))'

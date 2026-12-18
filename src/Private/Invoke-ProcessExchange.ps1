@@ -14,6 +14,7 @@ function Invoke-ProcessExchange {
         [Int32]$MaxErrorBytes = [Int32]::MaxValue,
         [Switch]$StrictProtocol,
         [Switch]$Streaming,
+        [Switch]$Lines,
         [Threading.CancellationToken]$CancellationToken = [Threading.CancellationToken]::None
     )
 
@@ -255,20 +256,28 @@ namespace JBUtils.ProcessProtocol
             private readonly Task stderr;
             private bool disposed;
 
-            internal RunningExchange(Session session, CancellationToken cancellation)
+            internal RunningExchange(Session session, bool lines, CancellationToken cancellation)
             {
                 this.session = session;
                 this.cancellation = cancellation;
-                stdout = Task.Run(() => PumpAsync(session.Process.StandardOutput.BaseStream));
-                stderr = Task.Run(() => PumpAsync(session.Process.StandardError.BaseStream));
+                stdout = Task.Run(() => PumpAsync(session.Process.StandardOutput.BaseStream, lines));
+                stderr = Task.Run(() => PumpAsync(session.Process.StandardError.BaseStream, lines));
                 session.StartInput();
             }
 
-            private async Task PumpAsync(Stream stream)
+            private async Task PumpAsync(Stream stream, bool lines)
             {
-                char[] buffer = new char[2048];
                 using (StreamReader reader = new StreamReader(stream, new UTF8Encoding(false), false, 4096))
                 {
+                    if (lines)
+                    {
+                        string line;
+                        while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                            chunks.Add(line, session.Stop.Token);
+                        return;
+                    }
+
+                    char[] buffer = new char[2048];
                     try
                     {
                         int count;
@@ -328,10 +337,10 @@ namespace JBUtils.ProcessProtocol
         }
 
         public static RunningExchange StartStreaming(ProcessStartInfo start, string inputText,
-            int inputMaximum, CancellationToken cancellation)
+            int inputMaximum, bool lines, CancellationToken cancellation)
         {
             Session session = new Session(start, inputText, inputMaximum, true, cancellation);
-            try { return new RunningExchange(session, cancellation); }
+            try { return new RunningExchange(session, lines, cancellation); }
             catch { session.Dispose(); throw; }
         }
 
@@ -409,7 +418,9 @@ namespace JBUtils.ProcessProtocol
     if ($Streaming) {
         $exchange = $null
         try {
-            $exchange = $exchangeType::StartStreaming($StartInfo, $InputText, $MaxInputBytes, $CancellationToken)
+            $exchange = $exchangeType::StartStreaming(
+                $StartInfo, $InputText, $MaxInputBytes, $Lines.IsPresent, $CancellationToken
+            )
             while (-not $exchange.IsCompleted) {
                 $chunk = $null
                 while ($exchange.TryRead([ref]$chunk)) { $chunk }

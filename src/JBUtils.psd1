@@ -1,6 +1,6 @@
 @{
     RootModule           = 'JBUtils.psm1'
-    ModuleVersion        = '1.12.1'
+    ModuleVersion        = '1.13.0'
     GUID                 = 'de33eef4-1434-4420-a7f4-40fb4a6e7ee6'
     Author               = ''
     CompanyName          = ''
@@ -18,7 +18,7 @@
     RequiredModules      = @()
     PrivateData          = @{
         PSData = @{
-            ReleaseNotes = 'Stop orphaned Windows descendants when a native command is cancelled.'
+            ReleaseNotes = 'Add line streaming to Invoke-NativeCommand with ExactEnvironment.'
             LicenseUri   = 'https://opensource.org/licenses/MIT'
             ProjectUri   = ''
             Prerelease   = ''
