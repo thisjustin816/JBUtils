@@ -92,11 +92,14 @@ Invoke-NativeCommand -FilePath $executable -ArgumentList @('--run') -ExactEnviro
 
 Only supplied variables reach the executable. Null values are absent; empty strings remain present.
 Private startup input is strict UTF-8, limited to 8 MiB by default, and sent once through stdin.
-Output and stderr stream as text chunks, including output without newlines. This mode has no total
-runtime deadline or cumulative output limit; a bounded queue applies backpressure. It does not
-provide an interactive console or a private protocol response. Redact sensitive application logging
-before displaying or storing it, accounting for values split across chunks. The input and environment
-are never included in reported failures.
+Stdout and stderr stream as text chunks by default, including output without newlines. Add `-Lines`
+with `-ExactEnvironment` to receive each line as one string without its terminator, including a final
+unterminated line. Lines from stdout and stderr may interleave.
+
+A bounded queue applies backpressure. This mode has no total runtime deadline, cumulative output
+limit, interactive console, or private protocol response. Redact sensitive application logging
+before displaying or storing it. In chunk mode, account for values split across chunks. Reported
+failures exclude the input and environment.
 Cancellation and pipeline stop terminate the process and its attached descendants. On Windows the child
 joins a job after it starts, so they also stop descendants whose parent already exited; a command that
 completes leaves its descendants running. Elsewhere, detached or reparented processes require external

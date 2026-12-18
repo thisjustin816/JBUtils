@@ -12,8 +12,9 @@ streamed back through the pipeline, including native stderr. This mode does not 
 console. The caller's environment remains unchanged, including during concurrent invocations.
 
 ExactEnvironment requires PowerShell 7 and replaces the complete child environment. It streams text
-chunks and can send private startup input through stdin. Pipeline stop and cancellation dispose
-the owned process tree. Other invocation modes retain their inherited-console or job behavior.
+chunks by default, supports line output with Lines, and can send private startup input through stdin.
+Pipeline stop and cancellation dispose the owned process tree. Other invocation modes retain their
+inherited-console or job behavior.
 
 Use Start-CliProcess for progress reporting or separate stderr handling.
 
@@ -37,9 +38,13 @@ Optional directory to run the command in. The caller's location is restored afte
 
 .PARAMETER ExactEnvironment
 Complete child environment, requiring PowerShell 7. Unspecified and null-valued variables are absent.
-Streams stdout and stderr as text chunks without a terminal or a runtime deadline. Application output
-is public logging; this mode does not provide the private captured response of Invoke-NativeProtocol.
+Streams stdout and stderr as text chunks by default, without a terminal or a runtime deadline.
+Application output is public logging. Use Invoke-NativeProtocol for a private captured response.
 Cannot be combined with Environment.
+
+.PARAMETER Lines
+Requires ExactEnvironment. Emits each stdout or stderr line as one string without its terminator,
+including a final unterminated line. Lines from the two streams may interleave.
 
 .PARAMETER InputText
 Private startup input for exact mode. Strict UTF-8 is sent once through stdin, which is then closed.
@@ -89,6 +94,9 @@ function Invoke-NativeCommand {
         [System.Collections.IDictionary]$ExactEnvironment,
 
         [Parameter(ParameterSetName = 'Exact')]
+        [Switch]$Lines,
+
+        [Parameter(ParameterSetName = 'Exact')]
         [AllowEmptyString()]
         [String]$InputText = '',
 
@@ -126,6 +134,7 @@ function Invoke-NativeCommand {
                 -InputText $InputText `
                 -MaxInputBytes $MaxInputBytes `
                 -Streaming `
+                -Lines:$Lines `
                 -CancellationToken $CancellationToken
         }
         catch {
