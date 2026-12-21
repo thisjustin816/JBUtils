@@ -101,10 +101,10 @@ namespace JBUtils {
                     if (!UpdateProcThreadAttribute(startup.attributes, 0, new IntPtr(0x20002),
                         handles, new IntPtr(2 * IntPtr.Size), zero, zero))
                         throw new Win32Exception();
-                    const int detached = 8, newGroup = 0x200, unicode = 0x400;
+                    const int noWindow = 0x8000000, newGroup = 0x200, unicode = 0x400;
                     const int extended = 0x80000, breakaway = 0x1000000;
                     if (!CreateProcess(start.FileName, command, zero, zero, true,
-                        detached | newGroup | unicode | extended | breakaway, environment,
+                        noWindow | newGroup | unicode | extended | breakaway, environment,
                         start.WorkingDirectory, ref startup, out info)) throw new Win32Exception();
                 } finally {
                     if (initialized) DeleteProcThreadAttributeList(startup.attributes);

@@ -25,30 +25,42 @@ function Stop-ProcessTree {
         [Int[]]$ProcessId
     )
 
-    begin {
-        $script:CurrentProcess = Get-CimInstance -ClassName Win32_Process |
-            Where-Object -FilterScript { $_.ProcessId -eq $PID }
-    }
-
     process {
         foreach ($id in $ProcessId) {
-            Get-CimInstance -ClassName Win32_Process |
+            if ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows) {
+                $processes = Get-CimInstance -ClassName Win32_Process
+            }
+            else {
+                $processTableArguments = '-A', '-o', 'pid=', '-o', 'ppid='
+                $processRows = & ps @processTableArguments
+                if (-not $processRows -or $LASTEXITCODE -ne 0) {
+                    throw 'Unable to read the process table with ps.'
+                }
+
+                $processes = foreach ($row in $processRows) {
+                    if ($row -match '^\s*(\d+)\s+(\d+)\s*$') {
+                        [PSCustomObject]@{
+                            ProcessId       = [int]$Matches[1]
+                            ParentProcessId = [int]$Matches[2]
+                        }
+                    }
+                }
+            }
+
+            $currentProcess = $processes | Where-Object -FilterScript { $_.ProcessId -eq $PID }
+            $protectedIds = $PID, $currentProcess.ParentProcessId
+            if ($protectedIds -contains $id) {
+                continue
+            }
+
+            $processes |
                 Where-Object -FilterScript {
-                    $_.ParentProcessId -eq $id -and
-                    (
-                        $script:CurrentProcess.ProcessId,
-                        $script:CurrentProcess.ParentProcessId
-                    ) -notcontains $_.ProcessId
+                    $_.ParentProcessId -eq $id -and $protectedIds -notcontains $_.ProcessId
                 } |
                 ForEach-Object -Process { Stop-ProcessTree -ProcessId $_.ProcessId }
             $processToStop = Get-Process -Id $id -ErrorAction SilentlyContinue
-            if ($processToStop) {
-                <# Use for debugging unexpected kill behavior
-                $processToStop |
-                    Format-Table -HideTableHeaders |
-                    Out-File -FilePath "$PSScriptRoot/Stop-ProcessTree.log" -Append
-                #>
-                $processToStop | Stop-Process -Force -PassThru | Wait-Process
+            if ($processToStop -and $PSCmdlet.ShouldProcess("PID $id", 'Stop process')) {
+                $processToStop | Stop-Process -Force -PassThru -Confirm:$false | Wait-Process
             }
         }
     }

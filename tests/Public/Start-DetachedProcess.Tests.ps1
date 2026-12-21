@@ -38,6 +38,7 @@ Describe 'Detached process lifetime' -Tag 'HostIntegration' {
         $worker = Join-Path -Path $TestDrive -ChildPath 'worker.ps1'
         [System.IO.File]::WriteAllText($worker, @'
 param ($Value)
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 $text = [Console]::In.ReadToEnd()
 Start-Sleep -Seconds 2
 [Console]::Out.Write('x' * 200000)

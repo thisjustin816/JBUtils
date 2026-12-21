@@ -20,7 +20,9 @@ Additional or replacement environment variables for the child only.
 
 .PARAMETER InputText
 UTF-8 text sent without a trailing newline. Standard input closes even when omitted.
-The program must consume the input before a large write can complete.
+The program must consume the input before a large write can complete. On Windows the child
+runs with a hidden console, so a PowerShell child should set [Console]::InputEncoding to UTF-8
+before reading non-ASCII input.
 
 .EXAMPLE
 Start-DetachedProcess -FilePath pwsh -ArgumentList '-NoProfile', '-File', 'worker.ps1'

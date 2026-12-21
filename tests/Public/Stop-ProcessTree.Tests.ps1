@@ -1,4 +1,4 @@
-Describe 'Unit Tests' -Tag 'Unit' {
+Describe 'Windows process tree' -Tag 'Unit' -Skip:($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     BeforeAll {
         . $PSScriptRoot/../../src/Public/Stop-ProcessTree.ps1
     }
@@ -58,16 +58,63 @@ Describe 'Unit Tests' -Tag 'Unit' {
     }
 
     It 'should not stop the current process or its parent' {
-        # The guard that keeps a tree walk from killing the shell running it.
         Mock Get-CimInstance {
             @(
-                [PSCustomObject]@{ ProcessId = $PID; ParentProcessId = 424242 }
+                [PSCustomObject]@{ ProcessId = $PID; ParentProcessId = 999999 }
                 [PSCustomObject]@{ ProcessId = 999999; ParentProcessId = 424242 }
             )
         }
 
-        Stop-ProcessTree -ProcessId 424242
+        Stop-ProcessTree -ProcessId 424242, 999999, $PID
 
         Should -Invoke Get-Process -Exactly 0 -ParameterFilter { $Id[0] -eq $PID }
+        Should -Invoke Get-Process -Exactly 0 -ParameterFilter { $Id[0] -eq 999999 }
+    }
+}
+
+Describe 'POSIX process tree' -Tag 'Unit' -Skip:(-not ($IsMacOS -or $IsLinux)) {
+    BeforeAll {
+        . $PSScriptRoot/../../src/Public/Stop-ProcessTree.ps1
+
+        function ps {
+            if (($args -join ' ') -cne '-A -o pid= -o ppid=') {
+                throw 'Unexpected ps arguments.'
+            }
+
+            & printf '%s\n' ' 424242  1' '  434343   424242' ' 414141  424242' " $PID  414141" '  444444  434343'
+        }
+
+        $script:fixtureProcess = Get-Process -Id $PID
+    }
+
+    BeforeEach {
+        $script:resolvedIds = [System.Collections.Generic.List[int]]::new()
+        Mock Get-Process {
+            $script:resolvedIds.Add($Id[0])
+            $script:fixtureProcess
+        }
+        Mock Stop-Process { $script:fixtureProcess }
+        Mock Wait-Process { }
+    }
+
+    It 'stops descendants before their parents for piped process IDs' {
+        [PSCustomObject]@{ Id = 424242 } | Stop-ProcessTree
+
+        ($script:resolvedIds -join ',') | Should -Be '444444,434343,424242'
+        Should -Invoke Stop-Process -Exactly 3 -ParameterFilter { $Force -and $PassThru }
+        Should -Invoke Wait-Process -Exactly 3
+    }
+
+    It 'protects the current process and its parent when requested directly' {
+        Stop-ProcessTree -ProcessId $PID, 414141
+
+        Should -Invoke Stop-Process -Exactly 0
+    }
+
+    It 'leaves the entire tree running with WhatIf' {
+        Stop-ProcessTree -ProcessId 424242 -WhatIf
+
+        Should -Invoke Stop-Process -Exactly 0
+        Should -Invoke Wait-Process -Exactly 0
     }
 }
