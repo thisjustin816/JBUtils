@@ -33,6 +33,11 @@ Optional child-process environment overrides. Values must be strings or null; nu
 from the child environment. Unspecified variables are inherited. Overrides are sent through the job
 input channel, never written to a file or included in the native command arguments.
 
+.PARAMETER TimeoutSeconds
+Requires Environment. Stops the job and the native command's process tree when the command runs longer
+than this, then throws the failure message with the timeout. Descendants whose parent already exited
+are not stopped. Without it, the command has no deadline.
+
 .PARAMETER WorkingDirectory
 Optional directory to run the command in. The caller's location is restored afterward.
 
@@ -87,6 +92,10 @@ function Invoke-NativeCommand {
         [Parameter(ParameterSetName = 'Inherited')]
         [ValidateNotNull()]
         [System.Collections.IDictionary]$Environment,
+
+        [Parameter(ParameterSetName = 'Inherited')]
+        [ValidateRange(1, 2147483647)]
+        [Int32]$TimeoutSeconds,
 
         [Parameter(Mandatory, ParameterSetName = 'Exact')]
         [AllowEmptyCollection()]
@@ -164,6 +173,9 @@ function Invoke-NativeCommand {
         ($argumentExpressions -join ' ')
     )
 
+    if ($TimeoutSeconds -and -not $PSBoundParameters.ContainsKey('Environment')) {
+        throw 'TimeoutSeconds requires Environment.'
+    }
     if ($PSBoundParameters.ContainsKey('Environment')) {
         foreach ($entry in $Environment.GetEnumerator()) {
             if ($entry.Key -isnot [String] -or $entry.Key -notmatch '\A[^=\x00]+\z' -or
@@ -177,7 +189,9 @@ function Invoke-NativeCommand {
         $directory = if ($WorkingDirectory) { $WorkingDirectory } else { (Get-Location).Path }
         $directory = (Resolve-Path -LiteralPath $directory -ErrorAction Stop).ProviderPath
         $job = Start-Job -ScriptBlock {
-            param($Executable, $Arguments, $Directory, $Overrides, $Message, $InvocationText)
+            param($Executable, $Arguments, $Directory, $Overrides, $Message, $InvocationText, $ReportProcess)
+            # The caller needs the job's process to stop the native command's tree when it times out.
+            if ($ReportProcess) { [PSCustomObject]@{ JBUtilsJobProcessId = $PID } }
             foreach ($entry in $Overrides.GetEnumerator()) {
                 if ($null -eq $entry.Value) {
                     [Environment]::SetEnvironmentVariable($entry.Key, [NullString]::Value, 'Process')
@@ -191,9 +205,45 @@ function Invoke-NativeCommand {
             if ($LASTEXITCODE -ne 0) {
                 throw "$Message Exit code: $LASTEXITCODE"
             }
-        } -ArgumentList $command.Source, $ArgumentList, $directory, $Environment, $FailureMessage, $invocationText
+        } -ArgumentList @(
+            $command.Source, $ArgumentList, $directory, $Environment, $FailureMessage, $invocationText,
+            [Bool]$TimeoutSeconds
+        )
         try {
-            Receive-Job -Job $job -Wait -ErrorAction Stop
+            if (-not $TimeoutSeconds) {
+                Receive-Job -Job $job -Wait -ErrorAction Stop
+                return
+            }
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $jobProcessId = $null
+            while ($true) {
+                # Read the state first so the receive that follows drains output written before completion.
+                $finished = $job.State -notin @('NotStarted', 'Running')
+                foreach ($item in @(Receive-Job -Job $job -ErrorAction Stop)) {
+                    if ($null -eq $jobProcessId -and $null -ne $item -and
+                        $item.PSObject.Properties['JBUtilsJobProcessId']) {
+                        $jobProcessId = $item.JBUtilsJobProcessId
+                        continue
+                    }
+                    $item
+                }
+                if ($finished) { break }
+                if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                    # Stopping only the native tree lets the job end on its own; Stop-Job on a killed job
+                    # host waits a minute for the lost connection.
+                    if ($jobProcessId -and $PSVersionTable.PSVersion.Major -ge 7) {
+                        Get-Process | Where-Object { $_.Parent.Id -eq $jobProcessId } |
+                            ForEach-Object { $_.Kill($true) }
+                    }
+                    elseif ($jobProcessId) {
+                        Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId = $jobProcessId" |
+                            Stop-ProcessTree
+                    }
+                    $null = Wait-Job -Job $job -Timeout 10
+                    throw "$FailureMessage Timed out after $TimeoutSeconds seconds."
+                }
+                Start-Sleep -Milliseconds 50
+            }
         }
         finally {
             Stop-Job -Job $job -ErrorAction SilentlyContinue

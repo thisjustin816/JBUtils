@@ -81,6 +81,10 @@ return through the pipeline; this mode cannot provide an interactive console. Th
 must redact sensitive output before displaying or storing it. Overrides are never placed in
 native arguments or temporary files.
 
+Add `-TimeoutSeconds` to bound the run. A command that exceeds it has its process tree stopped and
+fails with the supplied message and the timeout. Descendants whose parent already exited are not
+stopped. Without it, the command has no deadline.
+
 For a complete environment on PowerShell 7, use `-ExactEnvironment`:
 
 ~~~powershell
