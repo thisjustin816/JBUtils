@@ -76,13 +76,15 @@ Describe 'POSIX process tree' -Tag 'Unit' -Skip:(-not ($IsMacOS -or $IsLinux)) {
     BeforeAll {
         . $PSScriptRoot/../../src/Public/Stop-ProcessTree.ps1
 
-        function ps {
-            if (($args -join ' ') -cne '-A -o pid= -o ppid=') {
-                throw 'Unexpected ps arguments.'
-            }
-
-            & printf '%s\n' ' 424242  1' '  434343   424242' ' 414141  424242' " $PID  414141" '  444444  434343'
-        }
+        $script:processTable = Join-Path -Path $TestDrive -ChildPath 'ps-fixture.ps1'
+        [System.IO.File]::WriteAllText($script:processTable, @'
+if (($args -join ' ') -cne '-A -o pid= -o ppid=') {
+    throw 'Unexpected ps arguments.'
+}
+' 424242  1', '  434343   424242', ' 414141  424242', " $PID  414141", '  444444  434343'
+exit 0
+'@)
+        Mock Get-Command { [PSCustomObject]@{ Source = $script:processTable } } -ParameterFilter { $Name -eq 'ps' }
 
         $script:fixtureProcess = Get-Process -Id $PID
     }

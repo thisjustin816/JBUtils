@@ -32,7 +32,10 @@ function Stop-ProcessTree {
             }
             else {
                 $processTableArguments = '-A', '-o', 'pid=', '-o', 'ppid='
-                $processRows = & ps @processTableArguments
+                # Resolve the executable: Windows analyzer fixes rewrite the bare `ps` alias to Get-Process.
+                $processTable = Get-Command -Name ps -CommandType Application -ErrorAction Stop |
+                    Select-Object -First 1
+                $processRows = & $processTable.Source @processTableArguments
                 if (-not $processRows -or $LASTEXITCODE -ne 0) {
                     throw 'Unable to read the process table with ps.'
                 }

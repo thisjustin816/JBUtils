@@ -78,5 +78,7 @@ $child.Id
         }
         $expected = ('{0}|request π|a "quoted" $value|{1}' -f $childId, $TestDrive)
         [System.IO.File]::ReadAllText($marker) | Should -BeExactly $expected
+        # Let the child release the test drive before Pester removes it.
+        Wait-Process -Id $childId -Timeout 10 -ErrorAction SilentlyContinue
     }
 }
