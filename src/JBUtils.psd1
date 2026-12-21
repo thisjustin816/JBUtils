@@ -1,6 +1,6 @@
 @{
     RootModule           = 'JBUtils.psm1'
-    ModuleVersion        = '1.14.0'
+    ModuleVersion        = '1.15.0'
     GUID                 = 'de33eef4-1434-4420-a7f4-40fb4a6e7ee6'
     Author               = ''
     CompanyName          = ''
@@ -18,7 +18,7 @@
     RequiredModules      = @()
     PrivateData          = @{
         PSData = @{
-            ReleaseNotes = 'Add TimeoutSeconds to Invoke-NativeCommand with Environment.'
+            ReleaseNotes = 'Add Start-DetachedProcess for independent background services.'
             LicenseUri   = 'https://opensource.org/licenses/MIT'
             ProjectUri   = ''
             Prerelease   = ''
