@@ -111,6 +111,18 @@ containment. `Environment` and `ExactEnvironment` cannot be combined.
 
 Without either environment parameter, the inherited-console invocation remains in use.
 
+## Detached processes
+
+Use PowerShell 7 with Perl and POSIX on Unix, or PowerShell 7 on Windows.
+The child gets UTF-8 input followed by EOF. Output and errors go to the null device.
+Windows jobs that disallow breakaway can block launch.
+
+```powershell
+$worker = Start-DetachedProcess -FilePath pwsh -ArgumentList '-NoProfile', '-File', 'worker.ps1' -InputText $request
+```
+
+The result contains the target PID in `Id`, the resolved `FilePath` and the launch timestamp in `StartTime`.
+
 ## Private native protocol exchange
 
 `Invoke-NativeProtocol` requires PowerShell 7 and returns captured UTF-8 stdout to its caller.
