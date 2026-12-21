@@ -148,6 +148,51 @@ Describe 'Isolated native command environments' -Tag 'Unit' {
         @($output | Where-Object { "$_" -eq 'err' }).Count | Should -Be 1000
     }
 
+    It 'returns output without the job process report when the command finishes within the timeout' {
+        $output = @(Invoke-NativeCommand -FilePath $script:PwshPath -ArgumentList @(
+            '-NoProfile', '-Command', '$env:JBUTILS_NATIVE_TEST'
+        ) -Environment @{ JBUTILS_NATIVE_TEST = 'child-value' } -TimeoutSeconds 60)
+
+        $output | Should -Be @('child-value')
+    }
+
+    It 'keeps the failure exit code when the command fails within the timeout' {
+        {
+            Invoke-NativeCommand -FilePath $script:PwshPath -ArgumentList @(
+                '-NoProfile', '-Command', 'exit 4'
+            ) -Environment @{} -TimeoutSeconds 60 -FailureMessage 'Child failed.'
+        } | Should -Throw '*Child failed. Exit code: 4*'
+    }
+
+    It 'stops the native process tree and reports a command that exceeds the timeout' {
+        $marker = Join-Path $TestDrive 'grandchild.txt'
+        $grandchild = "`$PID | Set-Content -LiteralPath '$marker'; Start-Sleep -Seconds 120"
+        $child = (
+            "'before timeout'; & '$script:PwshPath' -NoProfile -Command `"$grandchild`""
+        )
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $output = [Collections.Generic.List[Object]]::new()
+
+        {
+            Invoke-NativeCommand -FilePath $script:PwshPath -ArgumentList @(
+                '-NoProfile', '-Command', $child
+            ) -Environment @{} -TimeoutSeconds 5 -FailureMessage 'Slow child.' |
+                ForEach-Object { $output.Add($_) }
+        } | Should -Throw 'Slow child. Timed out after 5 seconds.'
+
+        $timer.Elapsed.TotalSeconds | Should -BeLessThan 30
+        $output | Should -Contain 'before timeout'
+        $grandchildId = [Int32](Get-Content -LiteralPath $marker)
+        Get-Process -Id $grandchildId -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+
+    It 'rejects a timeout without an isolated environment' {
+        {
+            Invoke-NativeCommand -FilePath $script:PwshPath -ArgumentList @('-NoProfile', '-Command', 'exit 0') `
+                -TimeoutSeconds 5
+        } | Should -Throw 'TimeoutSeconds requires Environment.'
+    }
+
     It 'keeps concurrent invocations and the parent environment separate' {
         $source = (Resolve-Path -LiteralPath "$PSScriptRoot/../../src/Public/Invoke-NativeCommand.ps1").ProviderPath
         $command = {
